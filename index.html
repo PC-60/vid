@@ -3815,14 +3815,20 @@ async function openSession(withAudio){
 function closeSession(S){try{S.venc.state!=='closed'&&S.venc.close()}catch(_){}try{S.aenc&&S.aenc.state!=='closed'&&S.aenc.close()}catch(_){}}
 async function finishSession(S){$('expMsg').textContent='Finishing file…';await S.venc.flush();if(S.aenc)await S.aenc.flush();S.muxer.finalize();$('progBar').style.width='100%';return S.st.blob()}
 /* audio for one block of the current chapter (times are video times within the chapter) */
+let AUDIO_GAPS=[];
+const withTimeout=(p,ms)=>Promise.race([p,new Promise((_,rej)=>setTimeout(()=>rej(new Error('timed out')),ms))]);
+async function safeSegment(a,b){try{return await withTimeout(SRC.getSegment(a,b),15000)}catch(e){console.warn('audio read failed at',a,e)}
+  const sr=48000,n=Math.max(1,Math.round((b-a)*sr)),oc=new OfflineAudioContext(2,n,sr);
+  for(let t=a;t<b-.001;t+=1){const e=Math.min(b,t+1);try{const seg=await withTimeout(SRC.getSegment(t,e),5000);const s=oc.createBufferSource();s.buffer=seg;s.connect(oc.destination);s.start(t-a)}catch(_){AUDIO_GAPS.push(t)}}
+  try{return await withTimeout(oc.startRendering(),15000)}catch(_){AUDIO_GAPS.push(a);return oc.createBuffer?oc.createBuffer(2,n,sr):null}}
 async function chapterAudio(t0,t1,n){
   const sr=48000,vol=parseFloat($('popVol').value)||0;const oc=new OfflineAudioContext(2,n,sr);let any=false;
   if(SRC){const s0=CH_OFF+(t0-PRE),s1=CH_OFF+(t1-PRE);const a=Math.max(CH_OFF-LEAD,s0,0),b=Math.min(CH_OFF+CH_LEN,s1,SRC.duration);
-    if(b>a+.005){const pad=.12,pa=Math.max(0,a-pad),seg=await SRC.getSegment(pa,Math.min(SRC.duration,b+pad));const s=oc.createBufferSource();s.buffer=seg;s.connect(oc.destination);s.start(a-s0,a-pa,b-a);any=true}}
+    if(b>a+.005){const pad=.12,pa=Math.max(0,a-pad),seg=await safeSegment(pa,Math.min(SRC.duration,b+pad));const s=oc.createBufferSource();s.buffer=seg;s.connect(oc.destination);s.start(a-s0,a-pa,b-a);any=true}}
   if(vol)MSGS.forEach(m=>{if(m.kind!=='b'||m.failed)return;const at=PRE+m.t;if(at<t0||at>=t1-.16)return;const n0=at-t0,o=oc.createOscillator(),g=oc.createGain();o.type='sine';o.frequency.setValueAtTime(880,n0);o.frequency.exponentialRampToValueAtTime(1320,n0+.05);g.gain.setValueAtTime(0,n0);g.gain.linearRampToValueAtTime(.18*vol,n0+.008);g.gain.exponentialRampToValueAtTime(.0001,n0+.14);o.connect(g);g.connect(oc.destination);o.start(n0);o.stop(n0+.16);any=true});
   if(extraSounds(oc,oc.destination,t0,t1,vol,0))any=true;
   if(vol&&hudOn())hudEvents().forEach(h=>{if(!TOAST_VERBS.has(h.ev.v)||h.ev.quiet)return;const at=PRE+h.t;if(at<t0||at>=t1-.5)return;scheduleChime(oc,oc.destination,at-t0,h.ev.v,vol);any=true});
-  return any?await oc.startRendering():null}
+  if(!any)return null;try{return await withTimeout(oc.startRendering(),20000)}catch(e){AUDIO_GAPS.push(CH_OFF+(t0-PRE));return null}}
 /* render the chapter that is currently loaded into the session, after whatever is already in it */
 // 0 = nothing moves, 1 = smooth motion (pop-ins, fades, title), 2 = only the typing dots bounce
 function isMoving(t){const tc=t-PRE;if(TITLE_DUR&&t<TITLE_DUR+.8)return 1;const n=lastIdx(tc);
@@ -3841,7 +3847,7 @@ async function renderChapter(S,label){
           S.aDone=target}}
       const t=f/fps;performanceT=t;drawFrame(S.ctx,t);const key=(base+f)-lastKey>=fps*2;if(key)lastKey=base+f;
       const vf=new VideoFrame(S.canvas,{timestamp:Math.round((base+f)*1e6/fps),duration:Math.round(run*1e6/fps)});S.venc.encode(vf,{keyFrame:key});vf.close();S.frames++;drawn++;
-      while(S.venc.encodeQueueSize>8)await new Promise(r=>setTimeout(r,1));
+      {const w0=performance.now();while(S.venc.encodeQueueSize>8){if(S.err||S.venc.state==='closed')break;if(performance.now()-w0>30000)throw new Error('the video encoder stopped responding. Close other tabs and try again, or pick 1280×720');await new Promise(r=>setTimeout(r,1))}}
       const fPrev=f;f+=run;
       if(Math.floor(f/20)!==Math.floor(fPrev/20)){const p=f/N,el=(performance.now()-t0)/1000,eta=p>.01?el/p-el:0;$('progBar').style.width=(S.total?((S.tOff+t)/S.total*100):(p*100)).toFixed(2)+'%';
         $('expMsg').textContent=`${label?label+' · ':''}${fmt(t)} / ${fmt(dur)}${p>.01?` · ${(t/el).toFixed(1)}× real time · about ${fmt(eta)} left${S.total?' for this chapter':''}`:''}`;await new Promise(r=>setTimeout(r,0))}}}
@@ -3849,10 +3855,10 @@ async function renderChapter(S,label){
   S.tOff+=dv;if(S.err)throw S.err;return!cancelExport}
 const safeName=s=>s.replace(/[\\/:*?"<>|]+/g,'').replace(/\s+/g,' ').trim().slice(0,80)||'video';
 let exporting=false,exportingAll=false;
-function exportStart(){if(exporting)return false;if(!MSGS.length){toast('Nothing to export yet: convert a chapter first');return false}
+function exportStart(){if(exporting)return false;AUDIO_GAPS=[];if(!MSGS.length){toast('Nothing to export yet: convert a chapter first');return false}
   if(!('VideoEncoder' in window)){toast('Export needs Chrome or Edge on a computer.',6000);return false}
   exporting=true;cancelExport=false;playing=false;aud.pause();$('playBtn').textContent='▶ Play';['exportBtn','exportAllBtn','exportWholeBtn'].forEach(id=>$(id).disabled=true);$('cancelBtn').style.display='';return true}
-function exportEnd(){exporting=false;['exportBtn','exportAllBtn','exportWholeBtn'].forEach(id=>$(id).disabled=false);$('cancelBtn').style.display='none';relayout()}
+function exportEnd(){if(AUDIO_GAPS.length){const g=[...new Set(AUDIO_GAPS.map(x=>Math.floor(x)))].sort((a,b)=>a-b);toast(`Done, but ${g.length} second${g.length>1?'s':''} of your narration couldn't be read (around ${fmt(g[0])} in the audio file) and ${g.length>1?'were':'was'} left silent. The rest of the video is fine.`,15000);AUDIO_GAPS=[]}exporting=false;['exportBtn','exportAllBtn','exportWholeBtn'].forEach(id=>$(id).disabled=false);$('cancelBtn').style.display='none';relayout()}
 async function exportCurrent(){let S=null,result='fail';
   try{try{await document.fonts.ready}catch(_){}
     S=await openSession(!!SRC);if(!S)return'fail';
