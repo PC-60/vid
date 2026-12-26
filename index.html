@@ -197,6 +197,7 @@ input[type=file]{display:none}
       <code>{{place Ash: Pewter City}}</code> · <code>{{catch Ash: Pikachu | starter}}</code> · <code>{{evolve Ash: Caterpie &gt; Metapod}}</code><br>
       <code>{{badge Ash: Boulder Badge}}</code> · <code>{{join Ash: Brock}}</code> · <code>{{store Ash: Krabby | at the lab}}</code> · <code>{{party Ash: Krabby}}</code><br>
       <code>{{release Ash: Butterfree | flew off with his mate}}</code> · <code>{{rank Kate: Ranger Rank 2}}</code> · <code>{{item Ash: Rare stones}}</code> · <code>{{toast Something happened!}}</code><br>
+      Start a line with <code>~</code> to set things up silently (no popup or chime), e.g. <code>{{~badge Ash: Boulder Badge}}</code> at the top of a new Part.<br>
       A message ending in <code>{not sent}</code> shows as an undelivered message.</details>
     </div>
   </div>
@@ -3437,26 +3438,26 @@ function shade(hex,p){const n=parseInt(hex.slice(1),16);let r=n>>16,g=n>>8&255,b
 
 /* ================= story tracker (team, badges, places) from {{markers}} in the story ================= */
 const HUD_VERBS=['catch','evolve','store','party','release','badge','place','join','rank','item','toast'];
-function parseHud(src){const m=src.trim().match(/^(\w+)\s+([\s\S]*)$/);if(!m)return null;const v=m[1].toLowerCase();if(!HUD_VERBS.includes(v))return null;
+function parseHud(src){let quiet=false;src=src.trim();if(src[0]==='~'){quiet=true;src=src.slice(1)}const m=src.match(/^(\w+)\s+([\s\S]*)$/);if(!m)return null;const v=m[1].toLowerCase();if(!HUD_VERBS.includes(v))return null;
   let who='',rest=m[2].trim();const c=rest.match(/^([^:|>]{1,40}):\s*([\s\S]*)$/);if(c&&v!=='toast'){who=c[1].trim();rest=c[2]}
   const p=rest.split('|');rest=p[0].trim();const note=(p[1]||'').trim();let from='';if(v==='evolve'){const q=rest.split('>');from=q[0].trim();rest=(q[1]||'').trim()}
-  return{v,who,name:rest,note,from}}
+  return{v,who,name:rest,note,from,quiet}}
 let HUD_BASE=null,HUD_ANY=false;
 function hudOn(){const el=$('optHud');return HUD_ANY&&(!el||el.checked)}
 function hudEmpty(){return{people:{},order:[]}}
 function hudPerson(S,who){if(!S.people[who]){S.people[who]={who,place:'',placeT:-1e9,rank:'',rankT:-1e9,team:[],badges:[],companions:[],items:[]};S.order.push(who)}return S.people[who]}
 function hudApply(S,ev,t){const e=ev;if(e.v==='toast'||!e.who)return;const P=hudPerson(S,e.who);const find=n=>P.team.find(x=>x.name.toLowerCase()===n.toLowerCase());
-  if(e.v==='place'){P.place=e.name;P.placeT=t}else if(e.v==='rank'){P.rank=e.name;P.rankT=t}
-  else if(e.v==='catch'){if(!find(e.name))P.team.push({name:e.name,note:e.note,status:'party',t})}
+  if(e.v==='place'){P.place=e.name;P.placeT=e.quiet?-1e9:t}else if(e.v==='rank'){P.rank=e.name;P.rankT=e.quiet?-1e9:t}
+  else if(e.v==='catch'){if(!find(e.name))P.team.push({name:e.name,note:e.note,status:'party',t:e.quiet?-1e9:t})}
   else if(e.v==='evolve'){const x=find(e.from);if(x){x.prev=x.name;x.name=e.name;x.evoT=t}else P.team.push({name:e.name,note:'',status:'party',t})}
   else if(e.v==='store'){const x=find(e.name);if(x){x.status='stored';x.note=e.note||'in storage';x.st=t}}
   else if(e.v==='party'){const x=find(e.name);if(x){x.status='party';x.note='';x.st=t}}
   else if(e.v==='release'){const x=find(e.name);if(x){x.status='away';x.note=e.note||'said goodbye';x.st=t}}
-  else if(e.v==='badge'){P.badges.push({name:e.name,t})}else if(e.v==='join'){if(!P.companions.some(c=>c.name===e.name))P.companions.push({name:e.name,t})}
-  else if(e.v==='item'){P.items.push({name:e.name,t})}}
+  else if(e.v==='badge'){P.badges.push({name:e.name,t:e.quiet?-1e9:t})}else if(e.v==='join'){if(!P.companions.some(c=>c.name===e.name))P.companions.push({name:e.name,t:e.quiet?-1e9:t})}
+  else if(e.v==='item'){P.items.push({name:e.name,t:e.quiet?-1e9:t})}}
 function hudClone(S){return JSON.parse(JSON.stringify(S))}
 /* everything that happened in earlier chapters, so chapter 12 starts with the team from chapters 1–11 */
-function computeHudBase(){HUD_ANY=/\{\{\s*(catch|evolve|store|party|release|badge|place|join|rank|item|toast)\b/i.test($('story').value||'')||!!(MSGS&&MSGS.hud&&MSGS.hud.length);
+function computeHudBase(){HUD_ANY=/\{\{\s*~?(catch|evolve|store|party|release|badge|place|join|rank|item|toast)\b/i.test($('story').value||'')||!!(MSGS&&MSGS.hud&&MSGS.hud.length);
   const S=hudEmpty();const i=CHAPTERS.length>1?(parseInt($('chapSel').value)||0):0;
   for(let k=0;k<i;k++){(CHAPTERS[k]||'').split('\n').forEach(l=>{l=l.trim();if(/^\{\{.+\}\}$/.test(l)){const ev=parseHud(l.slice(2,-2));if(ev)hudApply(S,ev,-1e9)}})}
   HUD_BASE=S;HUD_CACHE=null;renderHudPics()}
@@ -3517,7 +3518,7 @@ function sectionLabel(ctx,a,b,x,y,w,th,ui){ctx.fillStyle=th.sub;ctx.font=`800 ${
 function drawHudStrip(ctx,tc,g,th,ppl,x,y,w){const{ui}=g;const rowH=62*ui;ppl.slice(0,2).forEach((P,i)=>{const yy=y+i*(rowH+8*ui);glassCard(ctx,x,yy,w,rowH,18*ui,th,ui);const c=castFor(P.who);drawAvatar(ctx,x+30*ui,yy+rowH/2,18*ui,c,th,false);
   ctx.textBaseline='middle';ctx.fillStyle=th.title;ctx.font=`750 ${15*ui}px ${FONT}`;ctx.fillText(P.who,x+56*ui,yy+20*ui);ctx.fillStyle=th.sub;ctx.font=`500 ${11.5*ui}px ${FONT}`;ctx.fillText(fitText(ctx,(P.place?'📍 '+P.place:'')+(P.badges.length?`  ·  🏅 ${P.badges.length}`:''),w*.42),x+56*ui,yy+42*ui);
   const party=P.team.filter(m=>m.status==='party');party.slice(0,6).forEach((m,k)=>{const e=backEase(clamp((tc-m.t)/.5));const cx=x+w-24*ui-k*40*ui;ctx.save();ctx.translate(cx,yy+rowH/2);ctx.scale(Math.max(.01,e),Math.max(.01,e));chip(ctx,0,0,16*ui,m.name,th,false);ctx.restore()})});ctx.textBaseline='alphabetic'}
-function drawHudToast(ctx,tc,g,th,a){const{W,ui}=g;const{S,E}=hudState(tc);let cur=null;for(let i=E.length-1;i>=0;i--){if(E[i].t<=tc&&tc<E[i].t+3.4&&TOAST_VERBS.has(E[i].ev.v)){cur=E[i];break}}if(!cur)return;
+function drawHudToast(ctx,tc,g,th,a){const{W,ui}=g;const{S,E}=hudState(tc);let cur=null;for(let i=E.length-1;i>=0;i--){if(E[i].t<=tc&&tc<E[i].t+3.4&&TOAST_VERBS.has(E[i].ev.v)&&!E[i].ev.quiet){cur=E[i];break}}if(!cur)return;
   const e=cur.ev,k=clamp((tc-cur.t)/.45),out=clamp((cur.t+3.4-tc)/.4),vis=Math.min(backEase(k),out);const col=e.who?castFor(e.who).color:th.accent;
   const head=HUD_HEAD[e.v]||'',body=hudToastText(e,S);ctx.save();ctx.font=`750 ${20*ui}px ${FONT}`;const bw=Math.min(g.land?g.CW*.92:W*.9,Math.max(ctx.measureText(body).width+130*ui,300*ui)),bh=70*ui;
   const x=g.cx+g.CW/2-bw/2,y=g.top+g.headH+18*ui-(1-vis)*40*ui;ctx.globalAlpha*=a*clamp(vis*1.5);
@@ -3533,7 +3534,7 @@ function chimeNotes(v){return v==='badge'?[[523.25,0],[659.25,.09],[783.99,.18],
 function scheduleChime(ac,dest,at,v,vol){chimeNotes(v).forEach(([f,d])=>{const o=ac.createOscillator(),g=ac.createGain(),t=at+d;o.type='triangle';o.frequency.setValueAtTime(f,t);g.gain.setValueAtTime(0,t);g.gain.linearRampToValueAtTime(.16*vol,t+.012);g.gain.exponentialRampToValueAtTime(.0001,t+.42);o.connect(g);g.connect(dest);o.start(t);o.stop(t+.45)})}
 let lastHudK=-1;
 function hudPreviewSound(tc){if(!hudOn())return;const v=parseFloat($('popVol').value)||0;const E=hudEvents();let k=0;while(k<E.length&&E[k].t<=tc)k++;
-  if(lastHudK>=0&&k===lastHudK+1&&v&&TOAST_VERBS.has(E[k-1].ev.v)){try{actx=actx||new(window.AudioContext||window.webkitAudioContext)();scheduleChime(actx,actx.destination,actx.currentTime,E[k-1].ev.v,v)}catch(_){}}lastHudK=k}
+  if(lastHudK>=0&&k===lastHudK+1&&v&&TOAST_VERBS.has(E[k-1].ev.v)&&!E[k-1].ev.quiet){try{actx=actx||new(window.AudioContext||window.webkitAudioContext)();scheduleChime(actx,actx.destination,actx.currentTime,E[k-1].ev.v,v)}catch(_){}}lastHudK=k}
 /* pictures for team members and companions: same picker as the cast */
 function renderHudPics(){const box=$('hudPics');if(!box)return;const names=new Set();(($('story').value)||'').split('\n').forEach(l=>{l=l.trim();if(!/^\{\{.+\}\}$/.test(l))return;const e=parseHud(l.slice(2,-2));if(!e)return;
     if(e.v==='catch'||e.v==='evolve')names.add(e.name);if(e.v==='evolve'&&e.from)names.add(e.from);if(e.v==='join')names.add(e.name)});
@@ -3820,7 +3821,7 @@ async function chapterAudio(t0,t1,n){
     if(b>a+.005){const pad=.12,pa=Math.max(0,a-pad),seg=await SRC.getSegment(pa,Math.min(SRC.duration,b+pad));const s=oc.createBufferSource();s.buffer=seg;s.connect(oc.destination);s.start(a-s0,a-pa,b-a);any=true}}
   if(vol)MSGS.forEach(m=>{if(m.kind!=='b'||m.failed)return;const at=PRE+m.t;if(at<t0||at>=t1-.16)return;const n0=at-t0,o=oc.createOscillator(),g=oc.createGain();o.type='sine';o.frequency.setValueAtTime(880,n0);o.frequency.exponentialRampToValueAtTime(1320,n0+.05);g.gain.setValueAtTime(0,n0);g.gain.linearRampToValueAtTime(.18*vol,n0+.008);g.gain.exponentialRampToValueAtTime(.0001,n0+.14);o.connect(g);g.connect(oc.destination);o.start(n0);o.stop(n0+.16);any=true});
   if(extraSounds(oc,oc.destination,t0,t1,vol,0))any=true;
-  if(vol&&hudOn())hudEvents().forEach(h=>{if(!TOAST_VERBS.has(h.ev.v))return;const at=PRE+h.t;if(at<t0||at>=t1-.5)return;scheduleChime(oc,oc.destination,at-t0,h.ev.v,vol);any=true});
+  if(vol&&hudOn())hudEvents().forEach(h=>{if(!TOAST_VERBS.has(h.ev.v)||h.ev.quiet)return;const at=PRE+h.t;if(at<t0||at>=t1-.5)return;scheduleChime(oc,oc.destination,at-t0,h.ev.v,vol);any=true});
   return any?await oc.startRendering():null}
 /* render the chapter that is currently loaded into the session, after whatever is already in it */
 // 0 = nothing moves, 1 = smooth motion (pop-ins, fades, title), 2 = only the typing dots bounce
