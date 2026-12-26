@@ -209,6 +209,7 @@ input[type=file]{display:none}
       <label class="f">Theme</label>
       <div class="themes" id="themes"></div>
       <div class="kv" style="margin-top:12px">
+        <div><label class="f">Encoder</label><select id="encMode"><option value="safe">Safe: steady, a bit slower (best for long videos)</option><option value="fast">Fast: graphics card (can freeze on long videos)</option></select></div>
         <div><label class="f">Video size</label><select id="res">
           <option value="1920x1080">1920×1080 · YouTube (16:9)</option>
           <option value="1280x720">1280×720 · faster export</option>
@@ -2811,7 +2812,7 @@ class PartStore{constructor(){this.segs=[];this.end=0}
   blob(){const parts=[];let cur=0;for(const s of this.segs){if(s.p>cur)parts.push(new Uint8Array(s.p-cur));parts.push(s.b);cur=s.e}return new Blob(parts,{type:'video/mp4'})}}
 async function pickVideoCodec(W,H,fps,br){
   const tries=[['avc','avc1.640033'],['avc','avc1.640028'],['avc','avc1.4d0033'],['avc','avc1.42003e'],['vp9','vp09.00.41.08'],['av1','av01.0.08M.08']];
-  for(const[k,c]of tries){for(const hw of['no-preference','prefer-software']){try{const cfg={codec:c,width:W,height:H,bitrate:br,framerate:fps,bitrateMode:'variable',hardwareAcceleration:hw};if(k==='avc')cfg.avc={format:'avc'};const r=await VideoEncoder.isConfigSupported(cfg);if(r.supported)return{kind:k,cfg}}catch(_){}}}
+  for(const[k,c]of tries){for(const hw of(((document.getElementById('encMode')||{}).value||'safe')==='safe'?['prefer-software','no-preference']:['no-preference','prefer-software'])){try{const cfg={codec:c,width:W,height:H,bitrate:br,framerate:fps,bitrateMode:'variable',hardwareAcceleration:hw};if(k==='avc')cfg.avc={format:'avc'};const r=await VideoEncoder.isConfigSupported(cfg);if(r.supported)return{kind:k,cfg}}catch(_){}}}
   return null}
 async function pickAudioCodec(){for(const[k,c]of[['aac','mp4a.40.2'],['opus','opus']]){try{const cfg={codec:c,sampleRate:48000,numberOfChannels:2,bitrate:160000};const r=await AudioEncoder.isConfigSupported(cfg);if(r.supported)return{kind:k,cfg}}catch(_){}}return null}
 
@@ -3689,6 +3690,7 @@ function buildSwatches(){const box=$('themes');box.innerHTML='';Object.entries(T
   b.appendChild(c);const s=document.createElement('span');s.textContent=th.name;b.appendChild(s);
   b.addEventListener('click',()=>{CUR_THEME=k;bgCache=null;[...box.children].forEach(x=>x.classList.remove('on'));b.classList.add('on');relayout();saveLook()});box.appendChild(b)})}
 ['optTyping','popVol','optNarr'].forEach(id=>$(id).addEventListener('change',saveLook));
+{const em=$('encMode');if(em){em.value=store.get('encMode','safe');em.addEventListener('change',()=>store.set('encMode',em.value))}}
 ['optHud','optAutoSyncC'].forEach(id=>{const el=$(id);if(!el)return;const v=store.get('chk:'+id,null);if(v!=null)el.checked=v;el.addEventListener('change',()=>{store.set('chk:'+id,el.checked);relayout();HUD_CACHE=null})});
 $('qual').addEventListener('change',()=>{store.set('qual',$('qual').value);updSizeEst()});
 $('res').addEventListener('change',()=>{RES=$('res').value.split('x').map(Number);setPreviewSize();relayout();saveLook()});
@@ -3847,7 +3849,7 @@ async function renderChapter(S,label){
           S.aDone=target}}
       const t=f/fps;performanceT=t;drawFrame(S.ctx,t);const key=(base+f)-lastKey>=fps*2;if(key)lastKey=base+f;
       const vf=new VideoFrame(S.canvas,{timestamp:Math.round((base+f)*1e6/fps),duration:Math.round(run*1e6/fps)});S.venc.encode(vf,{keyFrame:key});vf.close();S.frames++;drawn++;
-      {const w0=performance.now();while(S.venc.encodeQueueSize>8){if(S.err||S.venc.state==='closed')break;if(performance.now()-w0>30000)throw new Error('the video encoder stopped responding. Close other tabs and try again, or pick 1280×720');await new Promise(r=>setTimeout(r,1))}}
+      {const w0=performance.now();while(S.venc.encodeQueueSize>8){if(S.err||S.venc.state==='closed')break;if(performance.now()-w0>30000)throw new Error(($('encMode')&&$('encMode').value==='fast')?'the graphics-card encoder froze. Switch Encoder to Safe and export again':'the video encoder stopped responding. Close other tabs and apps, pick 1280×720, and try again');await new Promise(r=>setTimeout(r,1))}}
       const fPrev=f;f+=run;
       if(Math.floor(f/20)!==Math.floor(fPrev/20)){const p=f/N,el=(performance.now()-t0)/1000,eta=p>.01?el/p-el:0;$('progBar').style.width=(S.total?((S.tOff+t)/S.total*100):(p*100)).toFixed(2)+'%';
         $('expMsg').textContent=`${label?label+' · ':''}${fmt(t)} / ${fmt(dur)}${p>.01?` · ${(t/el).toFixed(1)}× real time · about ${fmt(eta)} left${S.total?' for this chapter':''}`:''}`;await new Promise(r=>setTimeout(r,0))}}}
